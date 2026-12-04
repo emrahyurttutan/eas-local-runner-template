@@ -1,0 +1,58 @@
+# Tüketici depo örneği (mağaza): tag'de iki platformu mağaza profiliyle derler, mağaza kaydını
+# (metin, görsel, Play sürüm notu) günceller ve paketleri eas submit ile App Store Connect ile
+# Google Play'e yükler. Elle tetiklemede adımlar tek tek açılıp kapatılır; build: false yalnız
+# mağaza kaydını günceller (derleme yok).
+#
+# Depo sırları: EXPO_TOKEN (zorunlu), RUNNER_KC_PASSWORD (iOS, self-hosted Mac),
+# GOOGLE_PLAY_SERVICE_ACCOUNT_JSON (Android), ASC_KEY_BASE64 + ASC_KEY_ID + ASC_ISSUER_ID
+# (iOS mağaza kaydı; yalnız submit için EAS'ta kayıtlı ASC anahtarı da yeter), APPLE_TEAM_ID
+# (eas.json'da appleTeamId yoksa).
+name: Mağaza sürümü
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: 'android, ios ya da android,ios'
+        type: string
+        default: android,ios
+      build:
+        description: 'Derle (kapalıysa yalnız mağaza kaydı)'
+        type: boolean
+        default: true
+      submit:
+        description: 'Derlenen paketi mağazaya yükle'
+        type: boolean
+        default: true
+      metadata:
+        description: 'Mağaza kaydını güncelle (metin, görsel, sürüm notu)'
+        type: boolean
+        default: true
+
+concurrency:
+  group: mobile-release
+  cancel-in-progress: false
+
+jobs:
+  mobile:
+    uses: emrahyurttutan/eas-local-runner-template/.github/workflows/eas-build.yml@main
+    permissions:
+      contents: write
+    with:
+      app-dir: apps/mobile
+      platforms: ${{ inputs.platforms || 'android,ios' }}
+      profile: store # eas.json: build.store ve submit.store
+      # Tag'de inputs boştur: üç adım da açık. Elle tetiklemede seçilen değerler geçer.
+      build: ${{ github.event_name != 'workflow_dispatch' || inputs.build }}
+      submit: ${{ github.event_name != 'workflow_dispatch' || (inputs.build && inputs.submit) }}
+      metadata: ${{ github.event_name != 'workflow_dispatch' || inputs.metadata }}
+    secrets:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      RUNNER_KC_PASSWORD: ${{ secrets.RUNNER_KC_PASSWORD }}
+      ASC_KEY_BASE64: ${{ secrets.ASC_KEY_BASE64 }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}

@@ -4,26 +4,28 @@
 
 GitHub Actions **yeniden kullanılabilir iş akışı** (`on: workflow_call`). Expo/React Native
 uygulamalarını kendi Mac'imizde (self-hosted runner) `eas build --local` ile derler, çıktıyı
-artifact ve tag'de GitHub Release olarak bırakır. Mağaza aşamaları (metadata, submit) yoktur;
-sonradan job olarak eklenebilir.
+artifact ve tag'de GitHub Release olarak bırakır. İsteğe bağlı `store` job'ı mağaza kaydını
+günceller (iOS `eas metadata:push`, Android `fastlane supply`) ve paketi `eas submit` ile yükler.
 
 ## Repo yapısı
 
 | Dosya | Rol |
 |---|---|
-| `.github/workflows/eas-build.yml` | Tek gerçek kaynak: girdiler, sırlar, üç job, gömülü bash/node betikleri. |
+| `.github/workflows/eas-build.yml` | Tek gerçek kaynak: girdiler, sırlar, dört job, gömülü bash/node betikleri. |
 | `.github/workflows/lint.yml` | actionlint; şablonun kendi denetimi. |
-| `examples/mobile-release.yml` | Tüketici depoya kopyalanacak örnek. |
+| `examples/mobile-release.yml` | Tüketici depoya kopyalanacak örnek (yalnız derleme). |
+| `examples/store-release.yml` | Mağaza örneği: derleme + kayıt + gönderim; elle tetiklemede adım seçimi. |
 | `README.md` | Kullanım: girdiler, sırlar, runner kurulumu, ön koşullar. |
 
 ## Pipeline mimarisi
 
 ```text
-plan     app-dir/eas.json ve profil var mı, platform adları geçerli mi → matrix JSON
-build    (platform başına, fail-fast yok)
+plan     app-dir/eas.json, build/submit profili, kayıt dosyaları, platform adları → matrix JSON;
+         paket yöneticisi saptama (lock dosyası) → pm/install/cache çıktıları
+build    (platform başına, fail-fast yok; build: false ise atlanır)
          ├─ makine kilidi /tmp/eas-local-build.lock (GitLab şablonuyla ortak)
          ├─ macOS hazırlığı: PATH, JAVA_HOME, ANDROID_HOME, artık JVM daemon temizliği
-         ├─ paket yöneticisi saptama (lock dosyası) → araç kurulumu → kök dizinde install
+         ├─ plan'ın paket yöneticisiyle araç kurulumu → kök dizinde install
          ├─ expo-github-action (eas-cli + EXPO_TOKEN) → eas whoami
          ├─ iOS + self-hosted: login keychain kilidi, artık Distribution sertifikaları
          ├─ (isteğe bağlı) expo prebuild --clean
@@ -32,6 +34,14 @@ build    (platform başına, fail-fast yok)
          ├─ eas build --local --non-interactive --output dist-ci/<ad>
          └─ upload-artifact, always(): temizlik + kilidi bırak (kilit bu job'daysa)
 release  yalnız release=auto ve ref tag ise: artifact'leri indir → GitHub Release
+store    yalnız submit/metadata açıksa; platform başına, makine kilidi yok
+         ├─ build açıksa artifact zorunlu (derlemesi düşen platformun kaydı da yazılmaz)
+         ├─ kurulum + eas-cli; Android'de fastlane
+         ├─ anahtarlar RUNNER_TEMP'e; yolları eas.json'un CI kopyasındaki submit profiline
+         ├─ metadata: iOS eas metadata:lint/push · Android playstore.config.json → fastlane klasörü → supply
+         ├─ submit: eas submit --path --non-interactive --wait
+         ├─ Play sürüm notu: eas build:version:get → supply --version_code --release_status (eas.json)
+         └─ always(): anahtarları ve geçici klasörü sil
 ```
 
 ## Değiştirirken dikkat edilecek kritik noktalar
@@ -50,6 +60,10 @@ release  yalnız release=auto ve ref tag ise: artifact'leri indir → GitHub Rel
   tetikleme bekleyeni iptal eder.
 - **`$TMPDIR/eas-build-local-nodejs` silinmez.** eas-cli kendi `<uuid>` klasörünü başarıda,
   hatada ve SIGTERM/SIGINT'te siler; SIGKILL artıklarını runner Mac'in cron temizliği toplar.
+- **Play sürüm notu `releaseStatus`'u taşımalı.** `supply` yalnız changelog yüklerken de track
+  sürümünü günceller; `--release_status` verilmezse varsayılan `completed` taslağı yayına alır.
+- **Play kaydında eksik görsel hatadır.** Sessizce atlamak, supply'ın senkronunda mağazadaki
+  görselin silinmesine yol açabilir.
 - **`--non-interactive` anahtar üretmez.** İlk Android keystore'u ve iOS profili bir kez
   yerelde interaktif `eas build --local` ile oluşturulur.
 - **eas-cli çalışma ağacını `.gitignore`'a uyarak kopyalar.** Yok sayılan `android/`, `ios/`

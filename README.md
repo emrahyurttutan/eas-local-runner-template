@@ -4,7 +4,8 @@ Expo / React Native uygulamalarını **kendi Mac'inizde** (self-hosted runner) `
 ile derleyen, çıktıyı artifact ve tag'de **GitHub Release** olarak bırakan yeniden kullanılabilir
 iş akışı. GitLab'daki
 [eas-local-runner-template](https://gitlab.com/emrahyurttutan/eas-local-runner-template)'in
-GitHub karşılığıdır; mağaza aşamaları (metadata, submit, sürüm notu) bu sürümde yoktur.
+GitHub karşılığıdır. İsteğe bağlı `store` job'ı GitLab şablonundaki mağaza aşamalarını
+(metadata, submit, Play sürüm notu) karşılar.
 
 ## Temel özellikler
 
@@ -21,6 +22,10 @@ GitHub karşılığıdır; mağaza aşamaları (metadata, submit, sürüm notu) 
   2 saat ayakta kalıp RAM tutan Gradle/Kotlin daemon'ları.
 - **Tag = sürüm.** `v1.2.0` push edilince çıktı `<repo>-<platform>-v1.2.0.<apk|aab|ipa>` adıyla
   tag'in Release'ine eklenir. Elle tetiklemede yalnız artifact üretilir.
+- **Mağaza (isteğe bağlı).** `submit: true` paketi `eas submit` ile App Store Connect'e ve Google
+  Play'e yükler; `metadata: true` mağaza kaydını (metin, ekran görüntüsü, Play sürüm notu)
+  depodaki dosyalardan günceller. `build: false` + `metadata: true` derlemeden yalnız kaydı
+  günceller.
 
 ## Kullanım
 
@@ -61,12 +66,17 @@ jobs:
 Sırlar tüketici deponun **Settings → Secrets and variables → Actions** bölümünde tanımlanır ve
 `secrets:` bloğunda açıkça eşlenir; şablon hiçbir sırrı adıyla varsaymaz.
 
+Mağazaya yükleyen tam örnek (tag'de derle + kayıt + gönder; elle tetiklemede adım seçimi):
+[examples/store-release.yml](examples/store-release.yml).
+
 ## Pipeline akışı
 
 ```text
 plan      app-dir, eas.json, profil, platform adları              (~10 sn)
 build     platform başına: kurulum → eas whoami → eas build --local → artifact
 release   yalnız ref bir tag ise: artifact'ler → GitHub Release
+store     submit/metadata açıksa, platform başına:
+          paket var mı → kurulum → anahtarlar → mağaza kaydı → eas submit → Play sürüm notu
 ```
 
 - `build` job'ları platform başına ayrıdır ve biri düşerse diğeri sürer (`fail-fast: false`).
@@ -77,6 +87,10 @@ release   yalnız ref bir tag ise: artifact'ler → GitHub Release
   kilidini alır ve diğer derleme bitene kadar bekler. Bekleme `timeout-minutes`'a sayılır.
   GitHub kuralı: bir grupta en fazla **bir çalışan ve bir bekleyen** iş olur; üçüncü tetikleme
   bekleyeni iptal eder. İptal edilen tag için iş akışı Actions sekmesinden yeniden çalıştırılır.
+- `store` job'ları da platform başına ayrıdır. Derleme açıkken bir platformun paketi yoksa
+  (derlemesi düştüyse) o platformun mağaza kaydı da gönderimi de yapılmaz; diğeri sürer.
+  `store` makine kilidi almaz: keychain'e ve JVM daemon'larına dokunmaz, `eas submit` yüklemeyi
+  EAS sunucusunda yapar.
 
 ## Girdiler
 
@@ -99,6 +113,12 @@ release   yalnız ref bir tag ise: artifact'ler → GitHub Release
 | `unlock-keychain` | `true` | Self-hosted Mac'te login keychain kilidini açar (iOS). GitHub-hosted'da `false` verin. |
 | `refresh-adhoc-profile` | `false` | iOS'ta `--refresh-ad-hoc-provisioning-profile`: son derlemeden sonra eklenen cihazları profile alır. ASC sırlarını ister. |
 | `apple-team-type` | `INDIVIDUAL` | `EXPO_APPLE_TEAM_TYPE`; `COMPANY_OR_ORGANIZATION`, `IN_HOUSE`. Yalnız profil tazelemede. |
+| `build` | `true` | `false`: derleme ve Release yok; yalnız `metadata: true` ile anlamlı. |
+| `submit` | `false` | Derlenen paketi `eas submit --path` ile mağazaya yükler. `build: true` ister; Android'de paket AAB olmalı. |
+| `metadata` | `false` | Mağaza kaydı: iOS `eas metadata:lint` + `eas metadata:push`, Android `fastlane supply` (metin + görsel). `submit` de açıksa Play sürüm notu gönderimden sonra yazılır. |
+| `submit-profile` | boş | `eas.json` submit profili; boşsa `profile` ile aynı ad. |
+| `playstore-config` | `playstore.config.json` | Play kaydı dosyası, `app-dir`'e göreli. |
+| `store-timeout-minutes` | `60` | Store job'ı. |
 
 Çıktı: `release-url` (release job'ı çalıştıysa).
 
@@ -108,11 +128,13 @@ release   yalnız ref bir tag ise: artifact'ler → GitHub Release
 |---|---|---|
 | `EXPO_TOKEN` | Evet | EAS kişisel erişim belirteci ([expo.dev → Access tokens](https://expo.dev/settings/access-tokens)). Anahtar ve profil bununla EAS'tan iner. |
 | `RUNNER_KC_PASSWORD` | iOS + self-hosted | Runner Mac'inin kullanıcı parolası; login keychain'i açar. Boşsa ve `unlock-keychain` açıksa iOS job'ı derlemeye girmeden açık mesajla düşer. |
-| `ASC_KEY_BASE64` | Hayır | App Store Connect API `.p8` anahtarı, base64. Yalnız `refresh-adhoc-profile` için. |
-| `ASC_KEY_ID`, `ASC_ISSUER_ID` | Hayır | Aynı anahtarın kimlikleri. |
-| `APPLE_TEAM_ID` | Hayır | Apple Team ID (10 karakter). |
+| `ASC_KEY_BASE64` | iOS `metadata` | App Store Connect API `.p8` anahtarı, base64 (`base64 -i AuthKey_X.p8 \| pbcopy`). `refresh-adhoc-profile` ve iOS mağaza kaydı için. Yalnız `submit` için şart değil: yoksa `eas submit` EAS'ta kayıtlı ASC anahtarını kullanır (`eas credentials -p ios`). |
+| `ASC_KEY_ID`, `ASC_ISSUER_ID` | `ASC_KEY_BASE64` ile | Aynı anahtarın kimlikleri. |
+| `APPLE_TEAM_ID` | Hayır | Apple Team ID (10 karakter). `eas.json` → `submit.<profil>.ios.appleTeamId` yoksa iOS mağaza kaydı için gerekir. |
+| `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` | Android `submit`/`metadata` | Play servis hesabı JSON anahtarı; düz JSON ya da base64. |
 
-`.p8` dosyası `RUNNER_TEMP` altına yazılır ve job sonunda `always()` ile silinir.
+`.p8` ve servis hesabı dosyası `RUNNER_TEMP` altına yazılır ve job sonunda `always()` ile
+silinir. Yolları `eas.json`'un CI kopyasındaki submit profiline işlenir; depoya bir şey yazılmaz.
 
 ## Self-hosted Mac runner kurulumu
 
@@ -144,6 +166,17 @@ release   yalnız ref bir tag ise: artifact'ler → GitHub Release
 - **Sürüm sayacı.** `cli.appVersionSource: remote` + `autoIncrement: true` ile `versionCode` ve
   `buildNumber` EAS'ta artar; yerel derleme de bu sayacı kullanır. Tag ile `version` uyuşmazsa
   iş akışı uyarı basar, derleme sürer.
+- **Mağaza (`submit` / `metadata`).**
+  - `eas.json` → `submit.<profil>`: iOS için `ascAppId` (App Store Connect → Uygulama Bilgileri →
+    Apple Kimliği) ve `appleTeamId`; isteğe bağlı `metadataPath` (varsayılan `store.config.json`).
+    Android için `track` (varsayılan `internal`) ve `releaseStatus` (`draft`, `completed`…).
+    Servis hesabı yolu yazılmaz; CI sırdan doldurur.
+  - iOS derleme profili App Store dağıtımı olmalı (`distribution: store`); App Store sertifikası ve
+    profili EAS'ta bir kez interaktif oluşturulur (yukarıdaki madde).
+  - **Play'e ilk AAB elle yüklenir.** Play API hiç paket yüklenmemiş uygulamaya gönderim kabul
+    etmez. Servis hesabına Play Console → Kullanıcılar ve izinler'den uygulama için yayın izni
+    verilir.
+  - Runner'da `fastlane` olmalı (Android); yoksa `brew install fastlane` denenir.
 
 ## Davranış notları
 
@@ -168,9 +201,21 @@ release   yalnız ref bir tag ise: artifact'ler → GitHub Release
   yerel derlemesi varsa — temizlik atlanır.
 - **Artifact ve Release.** Artifact adı `build-<platform>`; Release yalnız `release: auto` ve
   ref `refs/tags/*` iken oluşur, `generate_release_notes` açıktır.
+- **Play kaydı dosyası.** `playstore.config.json` → `google.info.<dil>`: `title`,
+  `shortDescription`, `fullDescription`, `video`, `releaseNotes` (ya da tüm diller için
+  `google.releaseNotes`) ve `images` (`icon`, `featureGraphic`, `phoneScreenshots`,
+  `sevenInchScreenshots`, `tenInchScreenshots`; yollar `app-dir`'e göreli). Dosya `RUNNER_TEMP`
+  altında fastlane klasör yapısına çevrilir. Listede olup diskte olmayan görsel hatadır.
+  Yükleme `--sync_image_upload` ile yapılır: aynı görsel (sha256) yeniden gönderilmez.
+- **Play sürüm notu.** `supply` notu ancak track'te var olan bir `versionCode`'a bağlar; bu yüzden
+  `eas submit`'ten sonra, `eas build:version:get` ile okunan sayaçla gönderilir. `releaseStatus`
+  `eas.json`'dakiyle aynı verilir; aksi halde supply'ın varsayılanı (`completed`) taslak sürümü
+  yayına alırdı.
+- **iOS kaydı.** `eas metadata:push`, uygulamanın `version`'ı için App Store Connect'te düzenlenebilir
+  sürümü kullanır (yoksa açar). İncelemedeki sürümün metni değiştirilemez.
 
 ## Kapsam dışı
 
-Mağaza metadata/submit/sürüm notu (GitLab şablonundaki `metadata_*`, `submit_*`,
-`release_notes_*` job'ları), APK/IPA'nın bir sunucudan sunulması, iOS OTA kurulum manifesti.
-Bunlar gerektiğinde `release` job'ından sonra ayrı job olarak eklenir.
+APK/IPA'nın bir sunucudan sunulması, iOS OTA kurulum manifesti, Play'de track yükseltme
+(internal → closed → production) ve App Store'da incelemeye gönderme. Bu son ikisi bilinçli
+olarak elle bırakılır: yükleme otomatik, yayın kararı insanda.
