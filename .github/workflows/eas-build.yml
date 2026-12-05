@@ -822,6 +822,8 @@ jobs:
 
       # Kayıt (ad, açıklama, anahtar kelime, URL'ler, kategori, ekran görüntüleri) metadataPath
       # dosyasından gelir. Sürüm uygulamanın version alanıdır; App Store Connect'te yoksa açılır.
+      # eas metadata:push kalem hatalarında (ör. reddedilen ad, eksik yaş anketi alanı) da 0 döner;
+      # özet satırı yakalanıp iş düşürülür, yoksa yarım kalan kayıt "başarılı" görünür.
       - name: Mağaza kaydı (iOS, eas metadata:push)
         if: inputs.metadata && matrix.platform == 'ios'
         working-directory: ${{ needs.plan.outputs.app-dir }}
@@ -831,7 +833,12 @@ jobs:
         run: |
           set -euo pipefail
           eas metadata:lint --profile "$SUBMIT_PROFILE"
-          eas metadata:push --profile "$SUBMIT_PROFILE" --non-interactive
+          LOG="$RUNNER_TEMP/eas-metadata-push.log"
+          eas metadata:push --profile "$SUBMIT_PROFILE" --non-interactive 2>&1 | tee "$LOG"
+          if grep -Eq 'upload encountered [0-9]+ error' "$LOG"; then
+            echo "::error::eas metadata:push bazı kalemleri yazamadı; ayrıntı yukarıdaki ✖ satırlarında"
+            exit 1
+          fi
 
       # playstore.config.json (google.info.<dil>: title, shortDescription, fullDescription,
       # video, releaseNotes, images.{icon, featureGraphic, phone/sevenInch/tenInchScreenshots})
