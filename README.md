@@ -213,8 +213,8 @@ silinir. Yolları `eas.json`'un CI kopyasındaki submit profiline işlenir; depo
   yayına alırdı.
 - **iOS kaydı.** `eas metadata:push`, uygulamanın `version`'ı için App Store Connect'te düzenlenebilir
   sürümü kullanır (yoksa açar). İncelemedeki sürümün metni değiştirilemez. Komut tek tek kalem
-  hatalarında (reddedilen ad, yaş anketinde eksik alan) da 0 döner; job "upload encountered N
-  errors" özetini yakalayıp düşer. Apple'ın yaş anketindeki yeni `socialMedia` alanını eas-cli
+  hatalarında (reddedilen ad, yaş anketinde eksik alan) da 0 döner; job "upload encountered an
+  error" / "N errors" özetini yakalayıp düşer. Apple'ın yaş anketindeki yeni `socialMedia` alanını eas-cli
   28.1.1 göndermiyor: `advisory` bloğu metadata dosyasından çıkarılıp anket ASC'de elle doldurulur.
 - **Play kaydı.** `supply` metin ve görselleri `track`'teki (varsayılan `internal`) bir sürüm
   üzerinden yazar; track boşsa `Could not find release for version code ''` ile düşer. İlk AAB
